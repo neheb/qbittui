@@ -40,6 +40,52 @@ pub fn local_path(map: &PathMap, dir: &str, file: &str) -> Option<PathBuf> {
     path.is_absolute().then(|| path.components().collect())
 }
 
+/// Extensions of files that run something when opened, on Windows, macOS or Linux (Wine included).
+const PROGRAMS: &[&str] = &[
+    "app",
+    "appimage",
+    "application",
+    "appref-ms",
+    "appx",
+    "bat",
+    "chm",
+    "cmd",
+    "com",
+    "command",
+    "cpl",
+    "desktop",
+    "exe",
+    "hta",
+    "jar",
+    "js",
+    "jse",
+    "lnk",
+    "msc",
+    "msi",
+    "msix",
+    "msp",
+    "pif",
+    "pkg",
+    "ps1",
+    "reg",
+    "run",
+    "scr",
+    "sh",
+    "url",
+    "vbe",
+    "vbs",
+    "wsf",
+    "wsh",
+];
+
+/// Whether opening `name` may run it, or something it points to, rather than show it.
+pub fn is_program(name: &str) -> bool {
+    // Windows ignores trailing dots and spaces.
+    name.trim_end_matches(['.', ' '])
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| PROGRAMS.contains(&ext.to_ascii_lowercase().as_str()))
+}
+
 /// Open the first of `candidates` that exists. Blocks for as long as the opener runs.
 pub fn open_first(candidates: &[PathBuf]) -> Result<()> {
     let Some(path) = candidates.iter().find(|p| p.exists()) else {
@@ -147,6 +193,16 @@ mod tests {
             local_path(&map(&[("/d", "/mnt")]), "/d", r"a\b"),
             Some(PathBuf::from(r"/mnt/a\b"))
         );
+    }
+
+    #[test]
+    fn programs_are_recognised() {
+        for name in ["Show/setup.exe", "a.mkv.SCR", "x.exe. ", "run.sh"] {
+            assert!(is_program(name), "{name}");
+        }
+        for name in ["Show.exe/a.mkv", "exe", "a.mkv", "a.exe.txt"] {
+            assert!(!is_program(name), "{name}");
+        }
     }
 
     #[test]

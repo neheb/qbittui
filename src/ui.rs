@@ -811,7 +811,20 @@ fn draw_files(f: &mut Frame, v: &mut FilesView) {
     let [list, hint] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
     let hint_text =
         "↑/↓ j/k move · g/G top/end · space get/skip · +/- priority · enter open/fold · ←/esc back";
-    f.render_widget(Line::from(hint_text).dim().centered(), hint);
+    let hint_line = match &v.confirm {
+        Some(name) => {
+            let name = name.rsplit('/').next().unwrap_or(name);
+            // Keep the question itself in view however long the name is.
+            let name = truncate(name, (hint.width as usize).saturating_sub(45));
+            Line::from(format!(
+                "Opening {name} may run it. Open? y: yes  other: no"
+            ))
+            .fg(Color::Yellow)
+            .bold()
+        }
+        None => Line::from(hint_text).dim(),
+    };
+    f.render_widget(hint_line.centered(), hint);
 
     let Some(files) = &v.files else {
         let mid = Rect {
@@ -1129,10 +1142,15 @@ mod tests {
             file("Alpha/a.mkv", 1),
             file("Alpha/sub/b.srt", 0),
             file("c.nfo", 7),
+            file("d.exe", 1),
         ];
         app.handle_msg(Msg::Files("aaa".into(), files));
         let screen = render(&mut app);
         assert!(screen.contains("a.mkv") && screen.contains("Skip"));
+        app.handle_key(key(KeyCode::End));
+        app.handle_key(key(KeyCode::Enter));
+        assert!(render(&mut app).contains("Opening d.exe may run it. Open? y"));
+        app.handle_key(key(KeyCode::Esc));
         app.handle_key(key(KeyCode::Esc));
 
         press(&mut app, "6");

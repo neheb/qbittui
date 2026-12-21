@@ -49,6 +49,8 @@ machine, `[path_map]` says where its directories are mounted here. Above, a file
 is expanded in the local directory, and paths that match none are used unchanged. As a TOML table, it has to
 come after all the plain keys.
 
+Files that may run when opened, such as `.exe` or `.sh`, ask for a `y` first.
+
 ## HTTPS
 
 Certificates are checked against the system's trusted roots. For qBittorrent's WebUI with a self-signed

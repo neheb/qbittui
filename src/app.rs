@@ -1,5 +1,5 @@
 use crate::api::{CategoryInfo, NewTorrent, Prefs, Torrent, TorrentFile, Transfer};
-use crate::open::{PathMap, local_path};
+use crate::open::{PathMap, is_program, local_path};
 use crate::worker::{Cmd, Msg};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -334,6 +334,8 @@ pub struct FilesView {
     pub files: Option<Vec<TorrentFile>>,
     /// Folder paths (without trailing '/') the user has folded.
     pub collapsed: HashSet<String>,
+    /// A program the user pressed Enter on, by name, waiting for a yes before it is opened.
+    pub confirm: Option<String>,
     pub table: TableState,
 }
 
@@ -1204,6 +1206,7 @@ impl App {
             name,
             files: None,
             collapsed: HashSet::new(),
+            confirm: None,
             table: TableState::default(),
         });
     }
@@ -1234,25 +1237,22 @@ impl App {
         self.send(Cmd::FilePrio(hash, ids, priority));
     }
 
-    /// Open file `idx` of the torrent in the files view with its default application.
-    fn open_file(&mut self, idx: usize) {
+    /// Open a file of the torrent in the files view with its default application.
+    fn open_file(&mut self, name: &str) {
         let Mode::Files(v) = &self.mode else { return };
-        let Some(file) = v.files.as_ref().and_then(|f| f.get(idx)) else {
-            return;
-        };
         let Some(t) = self.torrents.iter().find(|t| t.hash == v.hash) else {
             return;
         };
         // Finished files of an unfinished torrent may still be in the incomplete directory.
         let paths: Vec<_> = [&t.save_path, &t.download_path]
             .into_iter()
-            .filter_map(|dir| local_path(&self.path_map, dir, &file.name))
+            .filter_map(|dir| local_path(&self.path_map, dir, name))
             .collect();
         if paths.is_empty() {
             let msg = format!("Set path_map in the config file to open {}", t.save_path);
             self.set_status(msg, true);
         } else {
-            let msg = format!("Opening {}", file.name);
+            let msg = format!("Opening {name}");
             self.send(Cmd::Open(paths));
             self.set_status(msg, false);
         }
@@ -1262,6 +1262,12 @@ impl App {
         let Mode::Files(v) = &mut self.mode else {
             return;
         };
+        if let Some(name) = v.confirm.take() {
+            if key.code == KeyCode::Char('y') {
+                self.open_file(&name);
+            }
+            return;
+        }
         let rows = v.rows();
         let sel = v.table.selected().and_then(|i| rows.get(i).map(|r| (i, r)));
         match key.code {
@@ -1277,8 +1283,15 @@ impl App {
             }
             KeyCode::Enter => {
                 if let Some((_, FileRow::File { idx, .. })) = sel {
-                    let idx = *idx;
-                    self.open_file(idx);
+                    let Some(file) = v.files.as_ref().and_then(|f| f.get(*idx)) else {
+                        return;
+                    };
+                    let name = file.name.clone();
+                    if is_program(&name) {
+                        v.confirm = Some(name);
+                    } else {
+                        self.open_file(&name);
+                    }
                 }
             }
             // Fold the folder under the cursor, else step out to the parent folder, else close.
@@ -2289,6 +2302,7 @@ pub(crate) mod tests {
             name: "Show".into(),
             files: Some(files()),
             collapsed: HashSet::new(),
+            confirm: None,
             table: TableState::default(),
         };
         assert_eq!(
@@ -2380,6 +2394,28 @@ pub(crate) mod tests {
         app.handle_key(key(KeyCode::Enter));
         assert!(sent(&rx).is_empty());
         assert_matches!(&app.status, Some((s, true, _)) if s.contains("path_map"));
+    }
+
+    #[test]
+    fn programs_are_opened_only_after_a_yes() {
+        let (mut app, rx) = sample();
+        let root = if cfg!(windows) { "C:/nas" } else { "/nas" };
+        app.path_map.insert("/data".into(), root.into());
+        app.handle_key(key(KeyCode::Enter));
+        app.handle_msg(Msg::Files("aaa".into(), vec![file("setup.exe", 1)]));
+        sent(&rx);
+        for no in [KeyCode::Enter, KeyCode::Esc, KeyCode::Char('n')] {
+            app.handle_key(key(KeyCode::Enter));
+            app.handle_key(key(no));
+            assert!(sent(&rx).is_empty());
+            assert_matches!(&app.mode, Mode::Files(v) if v.confirm.is_none());
+        }
+        press(&mut app, "y");
+        assert!(sent(&rx).is_empty(), "nothing to confirm");
+        app.handle_key(key(KeyCode::Enter));
+        press(&mut app, "y");
+        let path = format!("{root}/Movies/setup.exe").into();
+        assert_eq!(sent(&rx), [Cmd::Open(vec![path])]);
     }
 
     #[test]
