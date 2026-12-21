@@ -55,6 +55,11 @@ struct Args {
     config: Option<PathBuf>,
 }
 
+/// At least a quarter second and at most a day; TOML also allows `inf` and `nan`.
+fn refresh_interval(secs: f64) -> Duration {
+    Duration::try_from_secs_f64(secs.clamp(0.25, 86_400.0)).unwrap_or(Duration::from_secs(2))
+}
+
 /// Handle every message waiting from the worker. Without the worker nothing works any more, so
 /// its death (a panic, whose message is already on the terminal) is an error.
 fn receive(rx: &mpsc::Receiver<worker::Msg>, app: &mut app::App) -> Result<()> {
@@ -105,14 +110,19 @@ fn main() -> Result<()> {
         insecure: args.insecure || cfg.insecure.unwrap_or(false),
     };
     let client = api::Client::new(&url, &username, &password, &tls)?;
-    let interval = Duration::from_secs_f64(interval.max(0.25));
+    let interval = refresh_interval(interval);
 
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let (msg_tx, msg_rx) = mpsc::channel();
     std::thread::spawn(move || worker::run(client, interval, cmd_rx, msg_tx));
     cmd_tx.send(worker::Cmd::Refresh)?;
 
-    let mut app = app::App::new(url, torrent_dir, cfg.path_map, cmd_tx);
+    let mut app = app::App::new(
+        api::without_credentials(&url),
+        torrent_dir,
+        cfg.path_map,
+        cmd_tx,
+    );
     let mut terminal = ratatui::init();
     // Optional extras: older Windows consoles reject them, which shouldn't stop the UI.
     let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste);
@@ -145,6 +155,15 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_interval_is_usable() {
+        let secs = |s| refresh_interval(s).as_secs_f64();
+        assert_eq!(secs(5.0), 5.0);
+        assert_eq!(secs(-1.0), 0.25);
+        assert_eq!(secs(f64::INFINITY), 86_400.0);
+        assert_eq!(secs(f64::NAN), 2.0);
+    }
 
     #[test]
     fn a_dead_worker_is_an_error() {

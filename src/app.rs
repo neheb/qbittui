@@ -40,7 +40,12 @@ impl Filter {
     }
 
     pub fn matches(self, t: &Torrent) -> bool {
-        let s = t.state.as_str();
+        // These states are the same for downloads and seeds.
+        let s = match (t.state.as_str(), t.progress < 1.0) {
+            ("moving" | "checkingResumeData", true) => "checkingDL",
+            ("moving" | "checkingResumeData", false) => "checkingUP",
+            (s, _) => s,
+        };
         match self {
             Filter::All => true,
             Filter::Downloading => matches!(
@@ -52,6 +57,7 @@ impl Filter {
                     | "metaDL"
                     | "forcedMetaDL"
                     | "checkingDL"
+                    | "allocating"
             ),
             Filter::Seeding => matches!(
                 s,
@@ -306,7 +312,8 @@ pub struct TagPicker {
 impl TagPicker {
     /// Matching tags, plus a "create" entry (as `Err`) when the filter names a new tag.
     pub fn options(&self) -> Vec<Result<String, String>> {
-        let needle = self.filter.trim().to_lowercase();
+        let name = self.filter.trim();
+        let needle = name.to_lowercase();
         let mut out: Vec<Result<String, String>> = self
             .tags
             .iter()
@@ -314,8 +321,9 @@ impl TagPicker {
             .cloned()
             .map(Ok)
             .collect();
-        if !needle.is_empty() && !self.tags.iter().any(|t| t.to_lowercase() == needle) {
-            out.push(Err(self.filter.trim().to_string()));
+        // Only the search ignores case: qBittorrent has "hd" and "HD" as different tags.
+        if !name.is_empty() && !self.tags.iter().any(|t| t == name) {
+            out.push(Err(name.to_string()));
         }
         out
     }
@@ -1049,7 +1057,8 @@ impl App {
             if let Category::Named(n) = c
                 && n.to_lowercase().contains(&needle)
             {
-                exact |= n.to_lowercase() == needle;
+                // Only the search ignores case; qBittorrent's names don't.
+                exact |= n == filter.trim();
                 out.push(PickOption::Existing(n.clone()));
             }
         }
@@ -1713,6 +1722,11 @@ pub(crate) mod tests {
         assert!(!torrent("h", "n", "stalledUP").is_paused());
         assert!(Filter::Errored.matches(&torrent("h", "n", "missingFiles")));
         assert!(!Filter::Seeding.matches(&torrent("h", "n", "stalledDL")));
+        assert!(Filter::Downloading.matches(&torrent("h", "n", "allocating")));
+        let mut moving = torrent("h", "n", "moving");
+        assert!(Filter::Downloading.matches(&moving));
+        moving.progress = 1.0;
+        assert!(Filter::Seeding.matches(&moving) && !Filter::Downloading.matches(&moving));
     }
 
     #[test]
@@ -1991,8 +2005,8 @@ pub(crate) mod tests {
         let existing = |n: &str| PickOption::Existing(n.into());
         assert!(app.picker_options("") == [PickOption::None, existing("Movies"), existing("TV")]);
         assert!(app.picker_options("mo") == [existing("Movies"), PickOption::Create("mo".into())]);
-        assert!(app.picker_options("MOVIES") == [existing("Movies")]);
-        assert!(app.picker_options(" tv ") == [existing("TV")]);
+        assert!(app.picker_options("Movies") == [existing("Movies")]);
+        assert!(app.picker_options(" TV ") == [existing("TV")]);
     }
 
     #[test]

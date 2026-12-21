@@ -41,7 +41,7 @@ impl Drop for TempDir {
 pub type Seen = (String, String, String);
 
 /// A fake qBittorrent WebUI on a local port, answering each request with `respond(method, path)`
-/// as (status, body), over HTTPS when `tls` is given. Returns its base URL and every request seen.
+/// as (status, body), the body of a redirect being its target, over HTTPS when `tls` is given. Returns its base URL and every request seen.
 pub fn serve(
     tls: Option<std::sync::Arc<rustls::ServerConfig>>,
     respond: impl Fn(&str, &str) -> (u16, &'static str) + Send + 'static,
@@ -103,9 +103,13 @@ fn answer<S: std::io::Read + std::io::Write>(
     let body = String::from_utf8_lossy(&body).into_owned();
     // Tests that don't look at requests drop the receiver; answer anyway.
     let _ = seen.send((method, path, body));
+    let location = match status {
+        300..400 => format!("Location: {reply}\r\n"),
+        _ => String::new(),
+    };
     write!(
         stream,
-        "HTTP/1.1 {status} Status\r\nContent-Length: {}\r\nSet-Cookie: SID=test; path=/\r\n\
+        "HTTP/1.1 {status} Status\r\nContent-Length: {}\r\n{location}Set-Cookie: SID=test; path=/\r\n\
          Connection: close\r\n\r\n{reply}",
         reply.len()
     )

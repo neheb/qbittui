@@ -74,7 +74,8 @@ pub fn run_password_command(cmd: &str) -> Result<String> {
         bail!("password_command `{cmd}` failed with {}", out.status);
     }
     let text = String::from_utf8(out.stdout).context("password_command output is not UTF-8")?;
-    Ok(text.trim_end_matches(['\r', '\n']).to_string())
+    // Password managers such as pass print further details after the first line.
+    Ok(text.lines().next().unwrap_or_default().to_string())
 }
 
 #[cfg(test)]
@@ -147,6 +148,11 @@ mod tests {
     #[test]
     fn password_command_output_is_the_password() {
         assert_eq!(run_password_command("echo hunter2").unwrap(), "hunter2");
+        assert_eq!(
+            run_password_command("echo hunter2&& echo user: me").unwrap(),
+            "hunter2",
+            "only the first line"
+        );
         let err = run_password_command("exit 3").unwrap_err();
         assert!(err.to_string().contains("failed"), "{err}");
     }

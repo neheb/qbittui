@@ -12,10 +12,11 @@ Static Linux binaries for amd64, arm64, armv7 and armv6, and a Windows x86_64 bu
 Enable the WebUI in qBittorrent (Tools → Options → Web UI), then:
 
 ```sh
-qbittui --url http://localhost:8080 -U admin -P secret
+QBT_PASSWORD=secret qbittui --url http://localhost:8080 -U admin
 ```
 
-Or via environment: `QBT_URL`, `QBT_USERNAME`, `QBT_PASSWORD`. `--interval` sets the refresh rate (seconds, default 2).
+There is a `-P` flag for the password too, but other users of this machine can see it in the process list. To
+avoid typing it at all, use `password_command` in the config file. `QBT_URL` and `QBT_USERNAME` work as well. `--interval` sets the refresh rate (seconds, default 2).
 
 ## Config file
 
@@ -27,7 +28,7 @@ variables take precedence over it. Every key is optional:
 url = "http://localhost:8080"
 username = "admin"
 password = "secret"                          # or, to keep it out of the file:
-password_command = "pass show qbittorrent"   # stdout of this shell command (cmd on Windows) is the password
+password_command = "pass show qbittorrent"   # first line this shell command (cmd on Windows) prints
 interval = 2                                 # refresh, seconds
 torrent_dir = "~/Downloads/"                 # where the add dialog starts
 mouse = true
@@ -52,6 +53,9 @@ come after all the plain keys.
 Files that may run when opened, such as `.exe` or `.sh`, ask for a `y` first.
 
 ## HTTPS
+
+With an `http://` URL the password crosses the network unencrypted, which is fine on this machine or a network
+you trust. Redirects are not followed, so give the final address.
 
 Certificates are checked against the system's trusted roots. For qBittorrent's WebUI with a self-signed
 certificate, point `ca_cert` (or `--ca-cert`, `QBT_CA_CERT`) at that certificate in PEM form, the same file

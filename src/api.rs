@@ -123,6 +123,8 @@ impl Client {
     pub fn new(base: &str, username: &str, password: &str, tls: &Tls) -> Result<Self> {
         let mut builder = Http::builder()
             .cookie_store(true)
+            // A redirect could carry the password to another host, or from HTTPS to HTTP.
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(10));
         if tls.insecure {
             builder = builder.danger_accept_invalid_certs(true);
@@ -150,7 +152,10 @@ impl Client {
             .header("Referer", &self.base)
             .form(&[("username", &self.username), ("password", &self.password)])
             .send()
-            .with_context(|| format!("cannot reach {}", self.base))?;
+            .with_context(|| format!("cannot reach {}", without_credentials(&self.base)))?;
+        if let Some(to) = redirect_target(&resp) {
+            bail!("the server redirects to {to}; use that as the URL");
+        }
         let status = resp.status();
         let body = resp.text().unwrap_or_default();
         if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
@@ -314,7 +319,7 @@ impl Client {
         } else {
             None
         };
-        self.request(|c| {
+        let resp = self.request(|c| {
             let mut form = match &file {
                 Some((bytes, name)) => {
                     #[expect(clippy::expect_used, reason = "constant MIME type always parses")]
@@ -334,6 +339,10 @@ impl Client {
             }
             c.http.post(c.url("torrents/add")).multipart(form)
         })?;
+        // Reported with status 200.
+        if resp.text()?.trim() == "Fails." {
+            bail!("Not added: the torrent is invalid or already there");
+        }
         Ok(())
     }
 }
@@ -342,6 +351,26 @@ fn version_at_least(version: &str, (major, minor): (u32, u32)) -> bool {
     let mut parts = version.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
     let v = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
     v >= (major, minor)
+}
+
+/// `url` without the `user:password@` it may contain, for display.
+pub fn without_credentials(url: &str) -> String {
+    let start = url.find("://").map_or(0, |i| i + 3);
+    let end = url[start..].find('/').map_or(url.len(), |i| start + i);
+    match url[start..end].rfind('@') {
+        Some(at) => format!("{}{}", &url[..start], &url[start + at + 1..]),
+        None => url.to_string(),
+    }
+}
+
+/// Where a redirect response points, cut down to the WebUI's address.
+fn redirect_target(resp: &Response) -> Option<String> {
+    if !resp.status().is_redirection() {
+        return None;
+    }
+    let location = resp.headers().get("Location")?.to_str().ok()?;
+    let base = location.split("/api/v2/").next().unwrap_or(location);
+    Some(without_credentials(base))
 }
 
 fn checked(resp: Response) -> Result<Response> {
@@ -495,6 +524,41 @@ mod tests {
         assert!(body.contains("name=\"torrents\"; filename=\"x.torrent\""));
         assert!(body.contains("Content-Type: application/x-bittorrent\r\n\r\nd8:announce0:e"));
         assert!(!body.contains("category") && !body.contains("savepath"));
+    }
+
+    #[test]
+    fn a_torrent_that_was_not_added_is_an_error() {
+        let (base, _rx) = serve(None, |_, _| (200, "Fails."));
+        let err = client(&base, &Tls::default())
+            .add(&NewTorrent {
+                source: "magnet:?xt=urn:btih:abc".into(),
+                category: None,
+                save_path: String::new(),
+            })
+            .unwrap_err();
+        assert!(err.to_string().starts_with("Not added"), "{err}");
+    }
+
+    #[test]
+    fn redirects_are_not_followed() {
+        let (base, rx) = serve(None, |_, _| (307, "https://u:p@nas/qbt/api/v2/auth/login"));
+        let err = client(&base, &Tls::default()).login().unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "the server redirects to https://nas/qbt; use that as the URL"
+        );
+        assert_eq!(rx.try_iter().count(), 1);
+    }
+
+    #[test]
+    fn credentials_in_urls_are_hidden() {
+        for (url, shown) in [
+            ("http://nas:8080", "http://nas:8080"),
+            ("https://me:p@ss@nas/x@y", "https://nas/x@y"),
+            ("me:pw@nas", "nas"),
+        ] {
+            assert_eq!(without_credentials(url), shown);
+        }
     }
 
     #[test]
