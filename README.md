@@ -12,11 +12,15 @@ Static Linux binaries for amd64, arm64, armv7 and armv6, and a Windows x86_64 bu
 Enable the WebUI in qBittorrent (Tools → Options → Web UI), then:
 
 ```sh
-QBT_PASSWORD=secret qbittui --url http://localhost:8080 -U admin
+qbittui --url http://localhost:8080
 ```
 
-There is a `-P` flag for the password too, but other users of this machine can see it in the process list. To
-avoid typing it at all, use `password_command` in the config file. `QBT_URL` and `QBT_USERNAME` work as well. `--interval` sets the refresh rate (seconds, default 2).
+It asks for the username and password, unless qBittorrent is set to let this machine in without. Nothing is
+saved. To not be asked, set `QBT_USERNAME` and `QBT_PASSWORD`, or put them in the config file below, where
+`password_command` can fetch the password from a password manager. Without a terminal it never asks.
+
+There are flags for these too (`-U`, `-P`), but other users of this machine can see a password given with `-P` in
+the process list. `QBT_URL` works as well. `--interval` sets the refresh rate (seconds, default 2).
 
 ## Config file
 

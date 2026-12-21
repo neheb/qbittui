@@ -2,6 +2,7 @@ mod api;
 mod app;
 mod config;
 mod input;
+mod login;
 mod open;
 #[cfg(test)]
 mod testutil;
@@ -30,10 +31,10 @@ struct Args {
     /// WebUI address [default: http://localhost:8080]
     #[arg(short, long, env = "QBT_URL")]
     url: Option<String>,
-    /// WebUI username [default: admin]
+    /// WebUI username [default: admin, or asked for along with the password]
     #[arg(short = 'U', long, env = "QBT_USERNAME")]
     username: Option<String>,
-    /// WebUI password
+    /// WebUI password [default: asked for if the server needs one]
     #[arg(short = 'P', long, env = "QBT_PASSWORD", hide_env_values = true)]
     password: Option<String>,
     /// Refresh interval in seconds [default: 2]
@@ -87,14 +88,11 @@ fn main() -> Result<()> {
         .url
         .or(cfg.url)
         .unwrap_or_else(|| "http://localhost:8080".into());
-    let username = args
-        .username
-        .or(cfg.username)
-        .unwrap_or_else(|| "admin".into());
+    let username = args.username.or(cfg.username);
     let password = match (args.password.or(cfg.password), cfg.password_command) {
-        (Some(p), _) => p,
-        (None, Some(cmd)) => config::run_password_command(&cmd)?,
-        (None, None) => String::new(),
+        (Some(p), _) => Some(p),
+        (None, Some(cmd)) => Some(config::run_password_command(&cmd)?),
+        (None, None) => None,
     };
     let interval = args.interval.or(cfg.interval).unwrap_or(2.0);
     let torrent_dir = args
@@ -110,7 +108,7 @@ fn main() -> Result<()> {
             .map(|p| PathBuf::from(app::expand_tilde(&p))),
         insecure: args.insecure || cfg.insecure.unwrap_or(false),
     };
-    let client = api::Client::new(&url, &username, &password, &tls)?;
+    let client = login::connect(&url, username, password, &tls)?;
     let interval = refresh_interval(interval);
 
     let (cmd_tx, cmd_rx) = mpsc::channel();

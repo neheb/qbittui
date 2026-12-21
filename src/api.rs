@@ -145,6 +145,13 @@ impl Client {
         format!("{}/api/v2/{}", self.base, path)
     }
 
+    /// Whether the server wants a login at all; it can be told not to for local clients. Unlike
+    /// a failed login, asking doesn't count towards a ban.
+    pub fn login_needed(&self) -> Result<bool> {
+        let resp = self.http.get(self.url("app/webapiVersion")).send()?;
+        Ok(!resp.status().is_success())
+    }
+
     pub fn login(&mut self) -> Result<()> {
         let resp = self
             .http
