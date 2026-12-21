@@ -91,3 +91,9 @@ with Shift+drag); run with `--no-mouse` to turn it off.
 ## License
 
 GPL-3.0-or-later. See [LICENSE](LICENSE).
+
+## Credits
+
+The Windows icon is the [qBittorrent](https://github.com/qbittorrent/qBittorrent) logo with a terminal added. The
+logo is by HVS and Atif Afzal, licensed GPL-2.0-or-later. qbittui is a separate project, not affiliated with
+qBittorrent.
