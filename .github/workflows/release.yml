@@ -47,6 +47,10 @@ jobs:
       CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
       CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER: rust-lld
       CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_LINKER: rust-lld
+      # The ARM tests run under QEMU, on the oldest CPU each 32-bit build is meant for.
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER: qemu-aarch64
+      CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUNNER: qemu-arm -cpu cortex-a8
+      CARGO_TARGET_ARM_UNKNOWN_LINUX_MUSLEABIHF_RUNNER: qemu-arm -cpu arm1176
       # Static CRT: the .exe runs without the Visual C++ redistributable.
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     steps:
@@ -58,14 +62,18 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install clang
+      - name: Install clang and QEMU
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang llvm
+          sudo apt-get install -y --no-install-recommends clang llvm qemu-user
 
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
+
+      # A binary can build but crash on its target, e.g. from too new CPU instructions.
+      - name: Test
+        run: cargo test --release --locked --target ${{ matrix.target }}
 
       - name: Package
         env:
