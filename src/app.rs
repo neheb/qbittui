@@ -153,12 +153,14 @@ pub struct HitAreas {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum AddField {
     Source,
     Category,
     SavePath,
 }
 
+#[cfg_attr(test, derive(Debug))]
 pub struct AddForm {
     pub source: String,
     pub category: Option<String>,
@@ -274,6 +276,7 @@ pub enum PickOption {
 }
 
 /// Category picker for moving torrents; typing filters, an unknown name offers to create it.
+#[cfg_attr(test, derive(Debug))]
 pub struct Picker {
     pub targets: Vec<String>,
     pub filter: String,
@@ -281,6 +284,7 @@ pub struct Picker {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Check {
     All,
     Some,
@@ -289,6 +293,7 @@ pub enum Check {
 
 /// Tag checklist for the target torrents. Toggles apply immediately; the picker tracks the
 /// result locally so it doesn't have to wait for the next refresh.
+#[cfg_attr(test, derive(Debug))]
 pub struct TagPicker {
     pub targets: Vec<String>,
     pub filter: String,
@@ -320,6 +325,7 @@ impl TagPicker {
 }
 
 /// File list of one torrent, refreshed by the worker while open.
+#[cfg_attr(test, derive(Debug))]
 pub struct FilesView {
     pub hash: String,
     pub name: String,
@@ -426,6 +432,7 @@ pub fn torrent_tags(t: &Torrent) -> impl Iterator<Item = &str> {
     t.tags.split(',').map(str::trim).filter(|s| !s.is_empty())
 }
 
+#[cfg_attr(test, derive(Debug))]
 pub enum Mode {
     Normal,
     Search,
@@ -1210,10 +1217,9 @@ impl App {
         let sel = v.table.selected().and_then(|i| rows.get(i).map(|r| (i, r)));
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.close_files(),
-            KeyCode::Right | KeyCode::Enter if matches!(sel, Some((_, FileRow::Folder { .. }))) => {
-                let Some((_, FileRow::Folder { path, open, .. })) = sel else {
-                    return;
-                };
+            KeyCode::Right | KeyCode::Enter
+                if let Some((_, FileRow::Folder { path, open, .. })) = sel =>
+            {
                 if *open && key.code == KeyCode::Enter {
                     v.collapsed.insert(path.clone());
                 } else {
@@ -1381,6 +1387,7 @@ pub fn expand_tilde(s: &str) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::testutil::TempDir;
+    use std::assert_matches;
     use std::path::MAIN_SEPARATOR as SEP;
     use std::sync::mpsc::{self, Receiver};
 
@@ -1657,7 +1664,7 @@ pub(crate) mod tests {
         app.handle_key(key(KeyCode::Backspace));
         assert_eq!(hashes(&app), ["bbb"]);
         app.handle_key(key(KeyCode::Enter));
-        assert!(matches!(app.mode, Mode::Normal));
+        assert_matches!(app.mode, Mode::Normal);
         assert_eq!(hashes(&app), ["bbb"], "the search stays after Enter");
         app.handle_key(key(KeyCode::Esc));
         assert_eq!(hashes(&app).len(), 3);
@@ -1697,9 +1704,9 @@ pub(crate) mod tests {
     fn delete_asks_first() {
         let (mut app, rx) = sample();
         press(&mut app, "d");
-        assert!(matches!(app.mode, Mode::ConfirmDelete));
+        assert_matches!(app.mode, Mode::ConfirmDelete);
         press(&mut app, "n");
-        assert!(matches!(app.mode, Mode::Normal));
+        assert_matches!(app.mode, Mode::Normal);
         app.handle_key(key(KeyCode::Delete));
         press(&mut app, "y");
         press(&mut app, "dD");
@@ -1725,9 +1732,9 @@ pub(crate) mod tests {
             ]
         );
         press(&mut app, "?");
-        assert!(matches!(app.mode, Mode::Help));
+        assert_matches!(app.mode, Mode::Help);
         press(&mut app, "q");
-        assert!(matches!(app.mode, Mode::Normal), "any key closes help");
+        assert_matches!(app.mode, Mode::Normal, "any key closes help");
         assert!(!app.quit);
         press(&mut app, "q");
         assert!(app.quit);
@@ -1738,7 +1745,7 @@ pub(crate) mod tests {
         let (mut app, rx) = app_with(Vec::new(), Vec::new(), &[]);
         press(&mut app, "pcRdCT ");
         app.handle_key(key(KeyCode::Enter));
-        assert!(matches!(app.mode, Mode::Normal));
+        assert_matches!(app.mode, Mode::Normal);
         assert!(sent(&rx).is_empty());
     }
 
@@ -1746,7 +1753,7 @@ pub(crate) mod tests {
     fn ctrl_c_quits_from_any_dialog() {
         let (mut app, _rx) = sample();
         press(&mut app, "a");
-        assert!(matches!(app.mode, Mode::Add(_)));
+        assert_matches!(app.mode, Mode::Add(_));
         app.handle_key(ctrl('c'));
         assert!(app.quit);
     }
@@ -1756,7 +1763,7 @@ pub(crate) mod tests {
         let (mut app, _rx) = sample();
         app.handle_msg(Msg::Error("boom".into()));
         assert!(!app.connected);
-        assert!(matches!(&app.status, Some((s, true, _)) if s == "boom"));
+        assert_matches!(&app.status, Some((s, true, _)) if s == "boom");
         let torrents = app.torrents.clone();
         app.handle_msg(Msg::Data(
             torrents,
@@ -1830,7 +1837,7 @@ pub(crate) mod tests {
                 Cmd::SetCategory(aaa(), "Anime".into(), true),
             ]
         );
-        assert!(matches!(app.mode, Mode::Normal));
+        assert_matches!(app.mode, Mode::Normal);
     }
 
     #[test]
@@ -1925,7 +1932,7 @@ pub(crate) mod tests {
         app.handle_key(key(KeyCode::Down));
         app.handle_key(key(KeyCode::Right));
         app.handle_key(key(KeyCode::Enter));
-        assert!(matches!(app.mode, Mode::Normal));
+        assert_matches!(app.mode, Mode::Normal);
         assert_eq!(
             sent(&rx),
             [
@@ -1968,14 +1975,14 @@ pub(crate) mod tests {
             form.field == AddField::Source,
             "sent back to the empty field"
         );
-        assert!(matches!(&app.status, Some((_, true, _))));
+        assert_matches!(&app.status, Some((_, true, _)));
 
         press(&mut app, "./no-such-file.torrent");
         app.handle_key(key(KeyCode::Enter));
-        assert!(matches!(app.mode, Mode::Add(_)));
-        assert!(matches!(&app.status, Some((s, true, _)) if s.starts_with("Not a file")));
+        assert_matches!(app.mode, Mode::Add(_));
+        assert_matches!(&app.status, Some((s, true, _)) if s.starts_with("Not a file"));
         app.handle_key(key(KeyCode::Esc));
-        assert!(matches!(app.mode, Mode::Normal));
+        assert_matches!(app.mode, Mode::Normal);
         assert_eq!(sent(&rx), [Cmd::Prefs]);
     }
 
@@ -2299,10 +2306,7 @@ pub(crate) mod tests {
         assert_eq!(rows(&app), (1, Some(0)));
 
         app.handle_key(key(KeyCode::Left));
-        assert!(
-            matches!(app.mode, Mode::Normal),
-            "Left at the top level closes"
-        );
+        assert_matches!(app.mode, Mode::Normal, "Left at the top level closes");
         assert_eq!(
             sent(&rx),
             [Cmd::Files(Some("aaa".into())), Cmd::Files(None)]
