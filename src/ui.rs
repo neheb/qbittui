@@ -54,7 +54,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         }
         Mode::Recategorize(p) => draw_picker(f, app, p),
         Mode::Tag(p) => draw_tag_picker(f, p),
-        Mode::ConfirmDelete => draw_confirm(f, app),
+        Mode::ConfirmDelete(targets) => draw_confirm(f, targets),
         Mode::Normal | Mode::Search | Mode::Files(_) => {}
     }
 }
@@ -888,18 +888,8 @@ fn draw_files(f: &mut Frame, v: &mut FilesView) {
     f.render_stateful_widget(table, list, &mut v.table);
 }
 
-fn draw_confirm(f: &mut Frame, app: &App) {
-    let names: Vec<String> = if app.marked.is_empty() {
-        app.selected()
-            .map(|t| vec![t.name.clone()])
-            .unwrap_or_default()
-    } else {
-        app.torrents
-            .iter()
-            .filter(|t| app.marked.contains(&t.hash))
-            .map(|t| t.name.clone())
-            .collect()
-    };
+fn draw_confirm(f: &mut Frame, targets: &[(String, String)]) {
+    let names: Vec<&str> = targets.iter().map(|(_, name)| name.as_str()).collect();
     let shown = names.len().min(5);
     let area = centered(f.area(), 70, shown as u16 + 6);
     f.render_widget(Clear, area);

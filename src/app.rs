@@ -6,7 +6,7 @@ use ratatui::layout::{Position, Rect};
 use ratatui::widgets::{ListState, TableState};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
@@ -442,10 +442,15 @@ pub enum Mode {
     Add(AddForm),
     Recategorize(Picker),
     Tag(TagPicker),
-    ConfirmDelete,
+    /// Hashes and names of the torrents to delete, fixed when the dialog opens: a refresh may
+    /// move the cursor or drop marks while it is up.
+    ConfirmDelete(Vec<(String, String)>),
     Files(FilesView),
     Help,
 }
+
+/// How long the keyboard must have been quiet before a key can confirm something dangerous.
+const CONFIRM_DELAY: Duration = Duration::from_millis(300);
 
 pub struct App {
     pub url: String,
@@ -484,6 +489,7 @@ pub struct App {
     /// Why the server can't be used; shown until it can.
     pub connection_error: Option<String>,
     pub page_size: usize,
+    last_key: Option<Instant>,
     pub quit: bool,
     tx: Sender<Cmd>,
 }
@@ -519,6 +525,7 @@ impl App {
             status: Some(("Connecting…".into(), false, Instant::now())),
             connection_error: None,
             page_size: 10,
+            last_key: None,
             quit: false,
             tx,
         }
@@ -727,7 +734,7 @@ impl App {
                 }
                 return;
             }
-            Mode::Add(_) | Mode::Recategorize(_) | Mode::Tag(_) | Mode::ConfirmDelete => return,
+            Mode::Add(_) | Mode::Recategorize(_) | Mode::Tag(_) | Mode::ConfirmDelete(_) => return,
         }
 
         let pos = Position::new(ev.column, ev.row);
@@ -802,6 +809,20 @@ impl App {
             self.quit = true;
             return;
         }
+        // Where the terminal can't mark pastes (Windows), they arrive as a burst of keys, which
+        // must not open a confirmation and answer it too.
+        let burst = self
+            .last_key
+            .replace(Instant::now())
+            .is_some_and(|t| t.elapsed() < CONFIRM_DELAY);
+        let confirming = match &self.mode {
+            Mode::ConfirmDelete(_) => true,
+            Mode::Files(v) => v.confirm.is_some(),
+            _ => false,
+        };
+        if burst && confirming && key.code != KeyCode::Esc {
+            return;
+        }
         match &mut self.mode {
             Mode::Normal => self.normal_key(key),
             Mode::Help => self.mode = Mode::Normal,
@@ -826,15 +847,16 @@ impl App {
             Mode::Recategorize(_) => self.picker_key(key),
             Mode::Tag(_) => self.tag_key(key),
             Mode::Files(_) => self.files_key(key),
-            Mode::ConfirmDelete => {
-                let targets = self.targets();
-                match key.code {
-                    KeyCode::Char('y') => self.send(Cmd::Delete(targets, false)),
-                    KeyCode::Char('D') => self.send(Cmd::Delete(targets, true)),
-                    _ => {}
-                }
-                self.marked.clear();
+            Mode::ConfirmDelete(targets) => {
+                let hashes = targets.drain(..).map(|(hash, _)| hash).collect();
                 self.mode = Mode::Normal;
+                let with_data = match key.code {
+                    KeyCode::Char('y') => false,
+                    KeyCode::Char('D') => true,
+                    _ => return,
+                };
+                self.send(Cmd::Delete(hashes, with_data));
+                self.marked.clear();
             }
         }
     }
@@ -916,7 +938,7 @@ impl App {
                 p.filter.push_str(text);
                 p.idx = 0;
             }
-            Mode::Normal | Mode::ConfirmDelete | Mode::Files(_) | Mode::Help => {}
+            Mode::Normal | Mode::ConfirmDelete(_) | Mode::Files(_) | Mode::Help => {}
         }
     }
 
@@ -1415,8 +1437,15 @@ impl App {
                 });
             }
             KeyCode::Char('d') | KeyCode::Delete => {
-                if !self.targets().is_empty() {
-                    self.mode = Mode::ConfirmDelete;
+                let hashes = self.targets();
+                let targets: Vec<_> = self
+                    .torrents
+                    .iter()
+                    .filter(|t| hashes.contains(&t.hash))
+                    .map(|t| (t.hash.clone(), t.name.clone()))
+                    .collect();
+                if !targets.is_empty() {
+                    self.mode = Mode::ConfirmDelete(targets);
                 }
             }
             KeyCode::Char('C') => self.open_picker(),
@@ -1488,6 +1517,11 @@ pub(crate) mod tests {
         for c in keys.chars() {
             app.handle_key(key(KeyCode::Char(c)));
         }
+    }
+
+    /// Let the keyboard go quiet, as if the user had read the dialog.
+    pub(crate) fn wait(app: &mut App) {
+        app.last_key = None;
     }
 
     /// An app after one refresh with `torrents`, and the receiving end of its commands.
@@ -1781,12 +1815,16 @@ pub(crate) mod tests {
     fn delete_asks_first() {
         let (mut app, rx) = sample();
         press(&mut app, "d");
-        assert_matches!(app.mode, Mode::ConfirmDelete);
+        assert_matches!(app.mode, Mode::ConfirmDelete(_));
+        wait(&mut app);
         press(&mut app, "n");
         assert_matches!(app.mode, Mode::Normal);
         app.handle_key(key(KeyCode::Delete));
+        wait(&mut app);
         press(&mut app, "y");
-        press(&mut app, "dD");
+        press(&mut app, "d");
+        wait(&mut app);
+        press(&mut app, "D");
         assert_eq!(
             sent(&rx),
             [
@@ -1794,6 +1832,58 @@ pub(crate) mod tests {
                 Cmd::Delete(strings(&["aaa"]), true)
             ]
         );
+    }
+
+    /// A refresh after which only the torrents in `keep` are left.
+    fn refresh_with(app: &mut App, keep: &[&str]) {
+        let mut torrents = app.torrents.clone();
+        torrents.retain(|t| keep.contains(&t.hash.as_str()));
+        app.handle_msg(Msg::Data(
+            torrents,
+            Transfer::default(),
+            Vec::new(),
+            Vec::new(),
+        ));
+    }
+
+    #[test]
+    fn delete_targets_are_fixed_when_the_dialog_opens() {
+        // The cursor moves to a neighbour because its torrent is gone.
+        let (mut app, rx) = sample();
+        press(&mut app, "d");
+        refresh_with(&mut app, &["bbb", "ccc"]);
+        assert_eq!(selected(&app), Some("ccc"));
+        wait(&mut app);
+        press(&mut app, "D");
+        assert_eq!(sent(&rx), [Cmd::Delete(strings(&["aaa"]), true)]);
+
+        // Every mark is gone, which would otherwise fall back to the cursor.
+        let (mut app, rx) = sample();
+        press(&mut app, " ");
+        select_hash(&mut app, "bbb");
+        press(&mut app, "d");
+        refresh_with(&mut app, &["bbb", "ccc"]);
+        wait(&mut app);
+        press(&mut app, "y");
+        assert_eq!(sent(&rx), [Cmd::Delete(strings(&["aaa"]), false)]);
+    }
+
+    #[test]
+    fn cancelling_a_delete_keeps_the_marks() {
+        let (mut app, rx) = sample();
+        press(&mut app, " d");
+        app.handle_key(key(KeyCode::Esc));
+        assert_matches!(app.mode, Mode::Normal);
+        assert_eq!(app.marked.len(), 1);
+        assert!(sent(&rx).is_empty());
+    }
+
+    #[test]
+    fn a_burst_of_keys_cannot_confirm_a_delete() {
+        let (mut app, rx) = sample();
+        press(&mut app, "dyD pasted text Dy");
+        assert_matches!(app.mode, Mode::ConfirmDelete(_));
+        assert!(sent(&rx).is_empty());
     }
 
     #[test]
@@ -2406,6 +2496,7 @@ pub(crate) mod tests {
         sent(&rx);
         for no in [KeyCode::Enter, KeyCode::Esc, KeyCode::Char('n')] {
             app.handle_key(key(KeyCode::Enter));
+            wait(&mut app);
             app.handle_key(key(no));
             assert!(sent(&rx).is_empty());
             assert_matches!(&app.mode, Mode::Files(v) if v.confirm.is_none());
@@ -2413,6 +2504,9 @@ pub(crate) mod tests {
         press(&mut app, "y");
         assert!(sent(&rx).is_empty(), "nothing to confirm");
         app.handle_key(key(KeyCode::Enter));
+        press(&mut app, "y");
+        assert!(sent(&rx).is_empty(), "too soon");
+        wait(&mut app);
         press(&mut app, "y");
         let path = format!("{root}/Movies/setup.exe").into();
         assert_eq!(sent(&rx), [Cmd::Open(vec![path])]);
