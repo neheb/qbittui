@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::{Command, Stdio};
 
 /// Server directory -> local directory.
@@ -11,79 +11,95 @@ pub type PathMap = BTreeMap<String, String>;
 
 /// Where `file` (relative, `/`-separated) in the server's directory `dir` is on this machine.
 /// The longest matching `map` entry wins; without one the server's path is used as it is.
-/// None if that isn't an absolute path here.
+/// None if that isn't an absolute path here, or not one the server should get to choose.
 pub fn local_path(map: &PathMap, dir: &str, file: &str) -> Option<PathBuf> {
     if dir.is_empty() {
         return None;
     }
-    // A backslash separates only in Windows paths; elsewhere it's an ordinary character.
+    // Windows servers use either separator and ignore case. Elsewhere a backslash is an
+    // ordinary character.
     let windows = !dir.starts_with('/');
-    let is_sep = |c: char| c == '/' || (windows && c == '\\');
-    let full = format!("{}/{file}", dir.trim_end_matches(is_sep));
+    let normal = |s: &str| {
+        if windows {
+            s.replace('\\', "/")
+        } else {
+            s.to_string()
+        }
+    };
+    let full = normal(&format!("{}/{file}", normal(dir).trim_end_matches('/')));
+    if full.split('/').any(|part| part == "..") {
+        return None;
+    }
     let mapped = map
         .iter()
         .filter_map(|(remote, local)| {
-            let rest = full.strip_prefix(remote.trim_end_matches(is_sep))?;
+            let remote = normal(remote);
+            let (start, rest) = full.split_at_checked(remote.trim_end_matches('/').len())?;
+            let same = if windows {
+                remote.trim_end_matches('/').eq_ignore_ascii_case(start)
+            } else {
+                remote.trim_end_matches('/') == start
+            };
             // Whole components only: /downloads must not match /downloads2.
-            rest.starts_with(is_sep).then_some((rest, local))
+            (same && rest.starts_with('/')).then_some((rest, local))
         })
         .min_by_key(|(rest, _)| rest.len());
     let path: PathBuf = match mapped {
         Some((rest, local)) => {
+            // On Windows these would lead out of the directory, even to another host.
+            if cfg!(windows) && rest.contains(['\\', ':']) {
+                return None;
+            }
             let mut path = PathBuf::from(crate::app::expand_tilde(local));
-            path.extend(rest.split(is_sep).filter(|s| !s.is_empty()));
+            path.extend(rest.split('/').filter(|s| !s.is_empty()));
             path
         }
-        None => PathBuf::from(full),
+        None => {
+            let path = PathBuf::from(full);
+            // Merely looking at \\host\share sends that host the user's password hash, so on
+            // Windows only paths on a drive are used without being asked for in the map.
+            if cfg!(windows) && !on_drive(&path) {
+                return None;
+            }
+            path
+        }
     };
     // Rebuilding from components gives Windows the backslashes Explorer insists on.
     path.is_absolute().then(|| path.components().collect())
 }
 
-/// Extensions of files that run something when opened, on Windows, macOS or Linux (Wine included).
-const PROGRAMS: &[&str] = &[
-    "app",
-    "appimage",
-    "application",
-    "appref-ms",
-    "appx",
-    "bat",
-    "chm",
-    "cmd",
-    "com",
-    "command",
-    "cpl",
-    "desktop",
-    "exe",
-    "hta",
-    "jar",
-    "js",
-    "jse",
-    "lnk",
-    "msc",
-    "msi",
-    "msix",
-    "msp",
-    "pif",
-    "pkg",
-    "ps1",
-    "reg",
-    "run",
-    "scr",
-    "sh",
-    "url",
-    "vbe",
-    "vbs",
-    "wsf",
-    "wsh",
+/// Whether this is a plain Windows path like `C:\x`.
+fn on_drive(path: &Path) -> bool {
+    matches!(
+        path.components().next(),
+        Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))
+    )
+}
+
+/// Extensions of media, image, subtitle and plain text files.
+#[rustfmt::skip]
+const HARMLESS: &[&str] = &[
+    // Video
+    "3gp", "avi", "divx", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "ogm",
+    "ogv", "ts", "vob", "webm", "wmv",
+    // Audio
+    "aac", "ac3", "aiff", "alac", "ape", "dts", "flac", "m4a", "m4b", "mka", "mp3", "oga", "ogg",
+    "opus", "wav", "wma", "wv",
+    // Images
+    "avif", "bmp", "gif", "heic", "jpeg", "jpg", "jxl", "png", "tif", "tiff", "webp",
+    // Subtitles
+    "ass", "idx", "srt", "ssa", "sub", "sup", "vtt",
+    // Text
+    "log", "md", "nfo", "txt",
 ];
 
-/// Whether opening `name` may run it, or something it points to, rather than show it.
-pub fn is_program(name: &str) -> bool {
+/// Whether `name` can be opened without asking. Everything unknown can't: what a system runs
+/// when opening it, or follows elsewhere, is too long a list to get right.
+pub fn is_harmless(name: &str) -> bool {
     // Windows ignores trailing dots and spaces.
     name.trim_end_matches(['.', ' '])
         .rsplit_once('.')
-        .is_some_and(|(_, ext)| PROGRAMS.contains(&ext.to_ascii_lowercase().as_str()))
+        .is_some_and(|(_, ext)| HARMLESS.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
 /// Open the first of `candidates` that exists. Blocks for as long as the opener runs.
@@ -196,12 +212,76 @@ mod tests {
     }
 
     #[test]
-    fn programs_are_recognised() {
-        for name in ["Show/setup.exe", "a.mkv.SCR", "x.exe. ", "run.sh"] {
-            assert!(is_program(name), "{name}");
+    fn windows_servers_ignore_case_and_separator() {
+        let nas = abs("/nas");
+        let at = Some(PathBuf::from(format!("{nas}/TV/x")));
+        for remote in [r"D:\dl", "d:/DL/"] {
+            for dir in [r"D:\DL\TV", "D:/dl/TV"] {
+                assert_eq!(local_path(&map(&[(remote, &nas)]), dir, "x"), at);
+            }
         }
-        for name in ["Show.exe/a.mkv", "exe", "a.mkv", "a.exe.txt"] {
-            assert!(!is_program(name), "{name}");
+        assert_ne!(
+            local_path(&map(&[("/DL", &nas)]), "/dl/TV", "x"),
+            at,
+            "others don't"
+        );
+    }
+
+    #[test]
+    fn the_server_cannot_leave_the_mapped_directory() {
+        let nas = abs("/nas");
+        let m = map(&[("/dl", &nas), (r"D:\dl", &nas)]);
+        assert_eq!(local_path(&m, "/dl", "../../etc/x"), None);
+        assert_eq!(local_path(&m, "/dl/../etc", "x"), None);
+        assert_eq!(local_path(&m, r"D:\dl", r"..\x"), None);
+        assert_eq!(local_path(&PathMap::new(), &abs("/srv"), "../x"), None);
+        assert!(
+            local_path(&m, "/dl", "..x/a..b").is_some(),
+            "just odd names"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn network_paths_come_only_from_the_map() {
+        let none = PathMap::new();
+        for dir in [
+            r"\\evil\share",
+            "//evil/share",
+            r"/\evil\share",
+            r"\\?\UNC\evil\share",
+            r"\\.\pipe",
+        ] {
+            assert_eq!(local_path(&none, dir, "x"), None, "{dir}");
+        }
+        assert!(local_path(&none, r"D:\dl", "x").is_some());
+
+        let m = map(&[("/dl", r"\\nas\dl")]);
+        assert_eq!(
+            local_path(&m, "/dl", "a/x"),
+            Some(PathBuf::from(r"\\nas\dl\a\x"))
+        );
+        for file in [r"\\evil\share\x", "C:/x", "a.txt:b.txt"] {
+            assert_eq!(local_path(&m, "/dl", file), None, "{file}");
+        }
+    }
+
+    #[test]
+    fn only_known_file_types_are_harmless() {
+        for name in ["Show/a.mkv", "Show.exe/A.MKV", "a.srt", "a.mkv. "] {
+            assert!(is_harmless(name), "{name}");
+        }
+        for name in [
+            "setup.exe",
+            "a.mkv.SCR",
+            "x.exe. ",
+            "a.iso",
+            "a.docm",
+            "mkv",
+            "a.mkv/run",
+            "README",
+        ] {
+            assert!(!is_harmless(name), "{name}");
         }
     }
 

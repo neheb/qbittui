@@ -1,5 +1,5 @@
 use crate::api::{CategoryInfo, NewTorrent, Prefs, Torrent, TorrentFile, Transfer};
-use crate::open::{PathMap, is_program, local_path};
+use crate::open::{PathMap, is_harmless, local_path};
 use crate::worker::{Cmd, Msg};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -342,7 +342,7 @@ pub struct FilesView {
     pub files: Option<Vec<TorrentFile>>,
     /// Folder paths (without trailing '/') the user has folded.
     pub collapsed: HashSet<String>,
-    /// A program the user pressed Enter on, by name, waiting for a yes before it is opened.
+    /// A file that may be a program, by name, waiting for a yes before it is opened.
     pub confirm: Option<String>,
     pub table: TableState,
 }
@@ -1318,10 +1318,10 @@ impl App {
                         return;
                     };
                     let name = file.name.clone();
-                    if is_program(&name) {
-                        v.confirm = Some(name);
-                    } else {
+                    if is_harmless(&name) {
                         self.open_file(&name);
+                    } else {
+                        v.confirm = Some(name);
                     }
                 }
             }
@@ -2501,7 +2501,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn programs_are_opened_only_after_a_yes() {
+    fn unknown_files_are_opened_only_after_a_yes() {
         let (mut app, rx) = sample();
         let root = if cfg!(windows) { "C:/nas" } else { "/nas" };
         app.path_map.insert("/data".into(), root.into());

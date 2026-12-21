@@ -815,9 +815,9 @@ fn draw_files(f: &mut Frame, v: &mut FilesView) {
         Some(name) => {
             let name = name.rsplit('/').next().unwrap_or(name);
             // Keep the question itself in view however long the name is.
-            let name = truncate(name, (hint.width as usize).saturating_sub(45));
+            let name = truncate(name, (hint.width as usize).saturating_sub(50));
             Line::from(format!(
-                "Opening {name} may run it. Open? y: yes  other: no"
+                "Open {name}? It could be a program. y: yes  other: no"
             ))
             .fg(Color::Yellow)
             .bold()
@@ -1139,7 +1139,7 @@ mod tests {
         assert!(screen.contains("a.mkv") && screen.contains("Skip"));
         app.handle_key(key(KeyCode::End));
         app.handle_key(key(KeyCode::Enter));
-        assert!(render(&mut app).contains("Opening d.exe may run it. Open? y"));
+        assert!(render(&mut app).contains("Open d.exe? It could be a program. y"));
         app.handle_key(key(KeyCode::Esc));
         app.handle_key(key(KeyCode::Esc));
 

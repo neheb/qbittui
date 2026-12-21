@@ -50,7 +50,8 @@ machine, `[path_map]` says where its directories are mounted here. Above, a file
 is expanded in the local directory, and paths that match none are used unchanged. As a TOML table, it has to
 come after all the plain keys.
 
-Files that may run when opened, such as `.exe` or `.sh`, ask for a `y` first.
+Video, audio, images, subtitles and plain text open right away; anything else might be a program and asks for a
+`y` first. On Windows, network paths (`\\host\share`) are used only if they come from `[path_map]`.
 
 ## HTTPS
 
