@@ -924,8 +924,8 @@ fn draw_help(f: &mut Frame) {
         ("J/K", "next / previous tag"),
         ("↑/↓", "move in torrent list"),
         ("PgUp/PgDn Home/End", "page / jump in list"),
-        ("→", "show files of torrent"),
-        ("tab 1-6", "switch state filter"),
+        ("enter", "show files of torrent"),
+        ("←/→ tab 1-6", "switch state filter"),
         ("space", "mark / unmark torrent"),
         ("esc", "clear marks / search"),
         ("p", "pause / resume"),
@@ -1113,7 +1113,7 @@ mod tests {
         }
 
         app.handle_key(key(KeyCode::Home));
-        app.handle_key(key(KeyCode::Right));
+        app.handle_key(key(KeyCode::Enter));
         render(&mut app);
         let file = |name: &str, priority| TorrentFile {
             name: name.into(),

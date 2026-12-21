@@ -1298,9 +1298,9 @@ impl App {
             KeyCode::PageUp => self.move_by(-(self.page_size as isize)),
             KeyCode::Home => self.select(0),
             KeyCode::End => self.select(usize::MAX),
-            KeyCode::BackTab => self.cycle_filter(-1),
-            KeyCode::Tab => self.cycle_filter(1),
-            KeyCode::Right => self.open_files(),
+            KeyCode::Left | KeyCode::BackTab => self.cycle_filter(-1),
+            KeyCode::Right | KeyCode::Tab => self.cycle_filter(1),
+            KeyCode::Enter => self.open_files(),
             KeyCode::Char(c @ '1'..='6') => {
                 self.filter = Filter::ALL[c as usize - '1' as usize];
                 self.rebuild_view();
@@ -1564,7 +1564,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn number_keys_and_tab_pick_the_state_filter() {
+    fn number_keys_tab_and_arrows_pick_the_state_filter() {
         let (mut app, _rx) = sample();
         press(&mut app, "2");
         assert_eq!(hashes(&app), ["aaa"]);
@@ -1581,6 +1581,10 @@ pub(crate) mod tests {
         app.handle_key(key(KeyCode::Tab));
         assert!(app.filter == Filter::All, "Tab wraps from the last filter");
         app.handle_key(key(KeyCode::BackTab));
+        assert!(app.filter == Filter::Errored);
+        app.handle_key(key(KeyCode::Right));
+        assert!(app.filter == Filter::All, "arrows wrap too");
+        app.handle_key(key(KeyCode::Left));
         assert!(app.filter == Filter::Errored);
     }
 
@@ -1733,7 +1737,7 @@ pub(crate) mod tests {
     fn nothing_selected_means_nothing_sent() {
         let (mut app, rx) = app_with(Vec::new(), Vec::new(), &[]);
         press(&mut app, "pcRdCT ");
-        app.handle_key(key(KeyCode::Right));
+        app.handle_key(key(KeyCode::Enter));
         assert!(matches!(app.mode, Mode::Normal));
         assert!(sent(&rx).is_empty());
     }
@@ -2225,7 +2229,7 @@ pub(crate) mod tests {
     #[test]
     fn files_view_sets_priorities() {
         let (mut app, rx) = sample();
-        app.handle_key(key(KeyCode::Right));
+        app.handle_key(key(KeyCode::Enter));
         press(&mut app, " ");
         app.handle_msg(Msg::Files("other".into(), files()));
         app.handle_msg(Msg::Files("aaa".into(), files()));
@@ -2265,7 +2269,7 @@ pub(crate) mod tests {
     #[test]
     fn files_view_navigation() {
         let (mut app, rx) = sample();
-        app.handle_key(key(KeyCode::Right));
+        app.handle_key(key(KeyCode::Enter));
         app.handle_msg(Msg::Files("aaa".into(), files()));
         let rows = |app: &App| match &app.mode {
             Mode::Files(v) => (v.rows().len(), v.table.selected()),
