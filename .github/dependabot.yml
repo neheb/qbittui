@@ -1,0 +1,33 @@
+# Keeps the workflows' actions and the Rust dependencies current. It doesn't
+# flag yanked crates; the cargo-deny job does.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    # Wait a week after a release before proposing it.
+    cooldown:
+      default-days: 7
+    # Minor and patch updates share one PR; major ones get their own, since
+    # they may need code changes. A 0.x bump (ratatui 0.30 -> 0.31) counts
+    # as minor and joins the group, so the group's CI run catches breakage.
+    groups:
+      crates:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    # Wait a week after a release before proposing it.
+    cooldown:
+      default-days: 7
+    # Its "version" is the Rust version: bumping it would break the MSRV job.
+    ignore:
+      - dependency-name: dtolnay/rust-toolchain
+    # One PR for all actions instead of one per action.
+    groups:
+      actions:
+        patterns: ["*"]
