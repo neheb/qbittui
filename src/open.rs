@@ -90,7 +90,7 @@ const HARMLESS: &[&str] = &[
     // Subtitles
     "ass", "idx", "srt", "ssa", "sub", "sup", "vtt",
     // Text
-    "log", "md", "nfo", "txt",
+    "log", "md", "txt",
 ];
 
 /// Whether `name` can be opened without asking. Everything unknown can't: what a system runs
@@ -99,7 +99,11 @@ pub fn is_harmless(name: &str) -> bool {
     // Windows ignores trailing dots and spaces.
     name.trim_end_matches(['.', ' '])
         .rsplit_once('.')
-        .is_some_and(|(_, ext)| HARMLESS.contains(&ext.to_ascii_lowercase().as_str()))
+        .is_some_and(|(_, ext)| {
+            let ext = ext.to_ascii_lowercase();
+            // Text too, but Windows loads it into its System Information tool.
+            HARMLESS.contains(&ext.as_str()) || (ext == "nfo" && !cfg!(windows))
+        })
 }
 
 /// Open the first of `candidates` that exists. Blocks for as long as the opener runs.
@@ -283,6 +287,7 @@ mod tests {
         ] {
             assert!(!is_harmless(name), "{name}");
         }
+        assert_eq!(is_harmless("a.nfo"), !cfg!(windows));
     }
 
     #[test]

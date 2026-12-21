@@ -817,8 +817,8 @@ impl App {
             self.quit = true;
             return;
         }
-        // Where the terminal can't mark pastes (Windows), they arrive as a burst of keys, which
-        // must not open a confirmation and answer it too.
+        // A paste the terminal didn't mark, and that `input` didn't recognise because it came
+        // in pieces, must not open a confirmation and answer it too.
         let burst = self
             .last_key
             .replace(Instant::now())

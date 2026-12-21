@@ -1,6 +1,7 @@
 mod api;
 mod app;
 mod config;
+mod input;
 mod open;
 #[cfg(test)]
 mod testutil;
@@ -11,8 +12,8 @@ mod worker;
 use anyhow::{Result, bail};
 use clap::Parser;
 use crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event, KeyEventKind,
+    DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
+    KeyEventKind,
 };
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -133,8 +134,8 @@ fn main() -> Result<()> {
         while !app.quit {
             receive(&msg_rx, &mut app)?;
             terminal.draw(|f| ui::draw(f, &mut app))?;
-            if event::poll(Duration::from_millis(100))? {
-                match event::read()? {
+            for ev in input::read(Duration::from_millis(100))? {
+                match ev {
                     Event::Key(key) if key.kind == KeyEventKind::Press => app.handle_key(key),
                     Event::Mouse(ev) => app.handle_mouse(ev),
                     Event::Paste(text) => app.handle_paste(&text),

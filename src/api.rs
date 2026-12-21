@@ -149,7 +149,7 @@ impl Client {
         let resp = self
             .http
             .post(self.url("auth/login"))
-            .header("Referer", &self.base)
+            .header("Referer", without_credentials(&self.base))
             .form(&[("username", &self.username), ("password", &self.password)])
             .send()
             .with_context(|| format!("cannot reach {}", without_credentials(&self.base)))?;
@@ -369,7 +369,9 @@ fn redirect_target(resp: &Response) -> Option<String> {
         return None;
     }
     let location = resp.headers().get("Location")?.to_str().ok()?;
-    let base = location.split("/api/v2/").next().unwrap_or(location);
+    // It may be relative to the address we asked for.
+    let full = resp.url().join(location).ok()?;
+    let base = full.as_str().split("/api/v2/").next()?;
     Some(without_credentials(base))
 }
 
@@ -548,6 +550,13 @@ mod tests {
             "the server redirects to https://nas/qbt; use that as the URL"
         );
         assert_eq!(rx.try_iter().count(), 1);
+
+        let (base, _rx) = serve(None, |_, _| (302, "/qbt/api/v2/auth/login"));
+        let err = client(&base, &Tls::default()).login().unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("the server redirects to {base}/qbt; use that as the URL")
+        );
     }
 
     #[test]
