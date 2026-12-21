@@ -8,7 +8,7 @@ mod tls;
 mod ui;
 mod worker;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::Parser;
 use crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -53,6 +53,18 @@ struct Args {
     /// Config file path
     #[arg(short, long, env = "QBITTUI_CONFIG")]
     config: Option<PathBuf>,
+}
+
+/// Handle every message waiting from the worker. Without the worker nothing works any more, so
+/// its death (a panic, whose message is already on the terminal) is an error.
+fn receive(rx: &mpsc::Receiver<worker::Msg>, app: &mut app::App) -> Result<()> {
+    loop {
+        match rx.try_recv() {
+            Ok(msg) => app.handle_msg(msg),
+            Err(mpsc::TryRecvError::Empty) => return Ok(()),
+            Err(mpsc::TryRecvError::Disconnected) => bail!("the background worker has stopped"),
+        }
+    }
 }
 
 fn main() -> Result<()> {
@@ -109,9 +121,7 @@ fn main() -> Result<()> {
     }
     let result = (|| -> Result<()> {
         while !app.quit {
-            while let Ok(msg) = msg_rx.try_recv() {
-                app.handle_msg(msg);
-            }
+            receive(&msg_rx, &mut app)?;
             terminal.draw(|f| ui::draw(f, &mut app))?;
             if event::poll(Duration::from_millis(100))? {
                 match event::read()? {
@@ -130,4 +140,20 @@ fn main() -> Result<()> {
     let _ = crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dead_worker_is_an_error() {
+        let (mut app, _cmds) = app::tests::sample();
+        let (tx, rx) = mpsc::channel();
+        tx.send(worker::Msg::Info("last words".into())).unwrap();
+        receive(&rx, &mut app).unwrap();
+        assert!(app.status.is_some());
+        drop(tx);
+        assert!(receive(&rx, &mut app).is_err());
+    }
 }

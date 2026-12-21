@@ -466,7 +466,7 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
     }
 
     if let Some((msg, err, at)) = &app.status
-        && (*err || at.elapsed() < Duration::from_secs(4))
+        && at.elapsed() < Duration::from_secs(if *err { 8 } else { 4 })
     {
         let style = if *err {
             Style::new().fg(Color::Red)
@@ -474,6 +474,10 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
             Style::new().fg(Color::Green)
         };
         f.render_widget(Line::styled(format!(" {msg}"), style), area);
+        return;
+    }
+    if let Some(msg) = &app.connection_error {
+        f.render_widget(Line::from(format!(" {msg}")).fg(Color::Red), area);
         return;
     }
 

@@ -97,6 +97,19 @@ pub struct Tls {
     pub insecure: bool,
 }
 
+/// The server refused the login. Trying again with the same credentials can't help, and gets
+/// this machine's address banned (after 5 attempts by default).
+#[derive(Debug)]
+pub struct LoginRejected(String);
+
+impl std::fmt::Display for LoginRejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "login failed: {}", self.0)
+    }
+}
+
+impl std::error::Error for LoginRejected {}
+
 pub struct Client {
     http: Http,
     base: String,
@@ -140,16 +153,18 @@ impl Client {
             .with_context(|| format!("cannot reach {}", self.base))?;
         let status = resp.status();
         let body = resp.text().unwrap_or_default();
+        if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+            return Err(LoginRejected(http_error(status, &body)).into());
+        }
         if !status.is_success() {
-            bail!("login failed: HTTP {status} {}", body.trim());
+            bail!("login failed: {}", http_error(status, &body));
         }
         if body.trim() == "Fails." {
-            bail!("login failed: bad username or password");
+            return Err(LoginRejected("bad username or password".into()).into());
         }
 
-        let version = self
-            .request(|c| c.http.get(c.url("app/webapiVersion")))?
-            .text()?;
+        // Not through `request`, which would log in again, endlessly if the session never sticks.
+        let version = checked(self.http.get(self.url("app/webapiVersion")).send()?)?.text()?;
         self.stop_start = version_at_least(version.trim(), (2, 11));
         Ok(())
     }
@@ -161,10 +176,7 @@ impl Client {
             self.login()?;
             resp = build(self).send()?;
         }
-        if !resp.status().is_success() {
-            bail!("HTTP {}", resp.status());
-        }
-        Ok(resp)
+        checked(resp)
     }
 
     fn post_hashes(&mut self, path: &str, hashes: &[String], extra: &[(&str, &str)]) -> Result<()> {
@@ -332,6 +344,25 @@ fn version_at_least(version: &str, (major, minor): (u32, u32)) -> bool {
     v >= (major, minor)
 }
 
+fn checked(resp: Response) -> Result<Response> {
+    let status = resp.status();
+    if !status.is_success() {
+        bail!(http_error(status, &resp.text().unwrap_or_default()));
+    }
+    Ok(resp)
+}
+
+/// The status and the first line of qBittorrent's explanation, if any. HTML error pages, which
+/// come from proxies, are left out.
+fn http_error(status: StatusCode, body: &str) -> String {
+    let line = body.trim().lines().next().unwrap_or_default();
+    if line.is_empty() || line.starts_with('<') {
+        return format!("HTTP {status}");
+    }
+    let line: String = line.chars().take(200).collect();
+    format!("HTTP {status}: {line}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -474,7 +505,13 @@ mod tests {
 
         let (base, _rx) = serve(None, |_, _| (403, "banned"));
         let err = client(&base, &Tls::default()).login().unwrap_err();
-        assert_eq!(err.to_string(), "login failed: HTTP 403 Forbidden banned");
+        assert_eq!(err.to_string(), "login failed: HTTP 403 Forbidden: banned");
+        assert!(err.is::<LoginRejected>());
+
+        let (base, _rx) = serve(None, |_, _| (502, "<html>"));
+        let err = client(&base, &Tls::default()).login().unwrap_err();
+        assert_eq!(err.to_string(), "login failed: HTTP 502 Bad Gateway");
+        assert!(!err.is::<LoginRejected>(), "worth retrying");
     }
 
     #[test]
@@ -509,10 +546,27 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_never_sticks_is_an_error() {
+        let (base, _rx) = serve(None, |_, path| match path {
+            "/api/v2/auth/login" => (200, "Ok."),
+            _ => (403, "Forbidden"),
+        });
+        let err = client(&base, &Tls::default()).torrents().unwrap_err();
+        assert_eq!(err.to_string(), "HTTP 403 Forbidden: Forbidden");
+    }
+
+    #[test]
     fn other_http_errors_are_reported() {
         let (base, _rx) = serve(None, |_, _| (500, ""));
         let err = client(&base, &Tls::default()).transfer().unwrap_err();
         assert_eq!(err.to_string(), "HTTP 500 Internal Server Error");
+
+        let (base, _rx) = serve(None, |_, _| (409, "Incorrect category name\nmore"));
+        let err = client(&base, &Tls::default()).transfer().unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "HTTP 409 Conflict: Incorrect category name"
+        );
     }
 
     #[test]

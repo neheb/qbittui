@@ -477,7 +477,10 @@ pub struct App {
     pub reverse: bool,
     pub search: String,
     pub mode: Mode,
+    /// Latest message, whether it's an error, and when it appeared. Shown for a few seconds.
     pub status: Option<(String, bool, Instant)>,
+    /// Why the server can't be used; shown until it can.
+    pub connection_error: Option<String>,
     pub page_size: usize,
     pub quit: bool,
     tx: Sender<Cmd>,
@@ -512,6 +515,7 @@ impl App {
             search: String::new(),
             mode: Mode::Normal,
             status: Some(("Connecting…".into(), false, Instant::now())),
+            connection_error: None,
             page_size: 10,
             quit: false,
             tx,
@@ -528,9 +532,10 @@ impl App {
                     .collect();
                 self.tags = tags;
                 if !self.connected {
-                    self.status = None;
+                    self.clear_info();
                 }
                 self.connected = true;
+                self.connection_error = None;
                 self.torrents = torrents;
                 self.transfer = transfer;
                 self.categories = [Category::All, Category::None]
@@ -553,6 +558,13 @@ impl App {
                 }
                 let live: HashSet<&str> = self.torrents.iter().map(|t| t.hash.as_str()).collect();
                 self.marked.retain(|h| live.contains(h.as_str()));
+                if let Mode::Files(v) = &self.mode
+                    && !live.contains(v.hash.as_str())
+                {
+                    let msg = format!("{} was removed", v.name);
+                    self.close_files();
+                    self.set_status(msg, false);
+                }
                 self.rebuild_view();
             }
             Msg::Files(hash, files) => {
@@ -566,11 +578,19 @@ impl App {
                 }
             }
             Msg::Info(s) => self.set_status(s, false),
-            Msg::OpenFailed(s) => self.set_status(s, true),
+            Msg::Failed(s) => self.set_status(s, true),
             Msg::Error(s) => {
                 self.connected = false;
-                self.set_status(s, true);
+                self.connection_error = Some(s);
+                self.clear_info();
             }
+        }
+    }
+
+    /// Drop a message that isn't an error, such as "Connecting…".
+    fn clear_info(&mut self) {
+        if matches!(self.status, Some((_, false, _))) {
+            self.status = None;
         }
     }
 
@@ -1239,10 +1259,6 @@ impl App {
     }
 
     fn files_key(&mut self, key: KeyEvent) {
-        // A failure to open a file has been seen by now; a connection error stays.
-        if self.connected && matches!(self.status, Some((_, true, _))) {
-            self.status = None;
-        }
         let Mode::Files(v) = &mut self.mode else {
             return;
         };
@@ -1811,7 +1827,8 @@ pub(crate) mod tests {
         let (mut app, _rx) = sample();
         app.handle_msg(Msg::Error("boom".into()));
         assert!(!app.connected);
-        assert_matches!(&app.status, Some((s, true, _)) if s == "boom");
+        assert_eq!(app.connection_error.as_deref(), Some("boom"));
+        app.handle_msg(Msg::Failed("no such category".into()));
         let torrents = app.torrents.clone();
         app.handle_msg(Msg::Data(
             torrents,
@@ -1820,7 +1837,22 @@ pub(crate) mod tests {
             Vec::new(),
         ));
         assert!(app.connected);
-        assert!(app.status.is_none());
+        assert!(app.connection_error.is_none());
+        assert_matches!(&app.status, Some((s, true, _)) if s == "no such category");
+    }
+
+    #[test]
+    fn a_removed_torrent_closes_its_file_list() {
+        let (mut app, rx) = sample();
+        app.handle_key(key(KeyCode::Enter));
+        let rest = app.torrents[1..].to_vec();
+        app.handle_msg(Msg::Data(rest, Transfer::default(), Vec::new(), Vec::new()));
+        assert_matches!(app.mode, Mode::Normal);
+        assert_eq!(
+            sent(&rx),
+            [Cmd::Files(Some("aaa".into())), Cmd::Files(None)]
+        );
+        assert_matches!(&app.status, Some((s, false, _)) if s == "Alpha was removed");
     }
 
     #[test]
@@ -2337,11 +2369,9 @@ pub(crate) mod tests {
             [Cmd::Open(vec![at("Movies"), at("incomplete")])]
         );
 
-        app.handle_msg(Msg::OpenFailed("Not found".into()));
+        app.handle_msg(Msg::Failed("Not found".into()));
         assert!(app.connected, "a local failure isn't a connection error");
         assert_matches!(&app.status, Some((_, true, _)));
-        press(&mut app, "j");
-        assert!(app.status.is_none(), "the next key dismisses it");
 
         // A server path that means nothing here.
         let foreign = if cfg!(windows) { "/srv" } else { r"D:\dl" };
