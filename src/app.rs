@@ -1,4 +1,5 @@
 use crate::api::{CategoryInfo, NewTorrent, Prefs, Torrent, TorrentFile, Transfer};
+use crate::open::{PathMap, local_path};
 use crate::worker::{Cmd, Msg};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
@@ -463,6 +464,8 @@ pub struct App {
     prefs: Option<Prefs>,
     /// Directory the add form's source field starts in.
     torrent_dir: String,
+    /// Where the server's directories are on this machine.
+    path_map: PathMap,
     pub category: Category,
     pub sidebar: ListState,
     /// Tags sidebar entries: All, Untagged, then each tag by name.
@@ -481,7 +484,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(url: String, torrent_dir: String, tx: Sender<Cmd>) -> Self {
+    pub fn new(url: String, torrent_dir: String, path_map: PathMap, tx: Sender<Cmd>) -> Self {
         Self {
             url,
             torrents: Vec::new(),
@@ -497,6 +500,7 @@ impl App {
             category_paths: HashMap::new(),
             prefs: None,
             torrent_dir,
+            path_map,
             category: Category::All,
             sidebar: ListState::default(),
             tag_filters: vec![TagFilter::All, TagFilter::None],
@@ -562,6 +566,7 @@ impl App {
                 }
             }
             Msg::Info(s) => self.set_status(s, false),
+            Msg::OpenFailed(s) => self.set_status(s, true),
             Msg::Error(s) => {
                 self.connected = false;
                 self.set_status(s, true);
@@ -1209,7 +1214,35 @@ impl App {
         self.send(Cmd::FilePrio(hash, ids, priority));
     }
 
+    /// Open file `idx` of the torrent in the files view with its default application.
+    fn open_file(&mut self, idx: usize) {
+        let Mode::Files(v) = &self.mode else { return };
+        let Some(file) = v.files.as_ref().and_then(|f| f.get(idx)) else {
+            return;
+        };
+        let Some(t) = self.torrents.iter().find(|t| t.hash == v.hash) else {
+            return;
+        };
+        // Finished files of an unfinished torrent may still be in the incomplete directory.
+        let paths: Vec<_> = [&t.save_path, &t.download_path]
+            .into_iter()
+            .filter_map(|dir| local_path(&self.path_map, dir, &file.name))
+            .collect();
+        if paths.is_empty() {
+            let msg = format!("Set path_map in the config file to open {}", t.save_path);
+            self.set_status(msg, true);
+        } else {
+            let msg = format!("Opening {}", file.name);
+            self.send(Cmd::Open(paths));
+            self.set_status(msg, false);
+        }
+    }
+
     fn files_key(&mut self, key: KeyEvent) {
+        // A failure to open a file has been seen by now; a connection error stays.
+        if self.connected && matches!(self.status, Some((_, true, _))) {
+            self.status = None;
+        }
         let Mode::Files(v) = &mut self.mode else {
             return;
         };
@@ -1224,6 +1257,12 @@ impl App {
                     v.collapsed.insert(path.clone());
                 } else {
                     v.collapsed.remove(path);
+                }
+            }
+            KeyCode::Enter => {
+                if let Some((_, FileRow::File { idx, .. })) = sel {
+                    let idx = *idx;
+                    self.open_file(idx);
                 }
             }
             // Fold the folder under the cursor, else step out to the parent folder, else close.
@@ -1429,7 +1468,12 @@ pub(crate) mod tests {
         tags: &[&str],
     ) -> (App, Receiver<Cmd>) {
         let (tx, rx) = mpsc::channel();
-        let mut app = App::new("http://localhost:8080".into(), String::new(), tx);
+        let mut app = App::new(
+            "http://localhost:8080".into(),
+            String::new(),
+            PathMap::new(),
+            tx,
+        );
         let tags = tags.iter().map(|t| t.to_string()).collect();
         app.handle_msg(Msg::Data(torrents, Transfer::default(), categories, tags));
         (app, rx)
@@ -1502,8 +1546,12 @@ pub(crate) mod tests {
                     | Cmd::Reannounce(h)
                     | Cmd::SetCategory(h, ..)
                     | Cmd::Tag(h, ..) => h.sort(),
-                    Cmd::Refresh | Cmd::Prefs | Cmd::Add(_) | Cmd::Files(_) | Cmd::FilePrio(..) => {
-                    }
+                    Cmd::Refresh
+                    | Cmd::Prefs
+                    | Cmd::Add(_)
+                    | Cmd::Files(_)
+                    | Cmd::FilePrio(..)
+                    | Cmd::Open(_) => {}
                 }
                 cmd
             })
@@ -2271,6 +2319,37 @@ pub(crate) mod tests {
             Some(7),
             "applied locally right away"
         );
+    }
+
+    #[test]
+    fn enter_opens_a_file_at_its_local_path() {
+        let (mut app, rx) = sample();
+        app.torrents[0].download_path = "/data/incomplete".into();
+        let root = if cfg!(windows) { "C:/nas" } else { "/nas" };
+        app.path_map.insert("/data".into(), root.into());
+        app.handle_key(key(KeyCode::Enter));
+        app.handle_msg(Msg::Files("aaa".into(), files()));
+        press(&mut app, "jjj");
+        app.handle_key(key(KeyCode::Enter));
+        let at = |dir: &str| format!("{root}/{dir}/Show/ep1.mkv").into();
+        assert_eq!(
+            sent(&rx)[1..],
+            [Cmd::Open(vec![at("Movies"), at("incomplete")])]
+        );
+
+        app.handle_msg(Msg::OpenFailed("Not found".into()));
+        assert!(app.connected, "a local failure isn't a connection error");
+        assert_matches!(&app.status, Some((_, true, _)));
+        press(&mut app, "j");
+        assert!(app.status.is_none(), "the next key dismisses it");
+
+        // A server path that means nothing here.
+        let foreign = if cfg!(windows) { "/srv" } else { r"D:\dl" };
+        app.torrents[0].save_path = foreign.into();
+        app.torrents[0].download_path.clear();
+        app.handle_key(key(KeyCode::Enter));
+        assert!(sent(&rx).is_empty());
+        assert_matches!(&app.status, Some((s, true, _)) if s.contains("path_map"));
     }
 
     #[test]

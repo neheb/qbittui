@@ -20,6 +20,8 @@ pub struct Config {
     pub ca_cert: Option<String>,
     /// Accept any HTTPS certificate. Exposes the password to anyone who can intercept the connection.
     pub insecure: Option<bool>,
+    /// Server directories and where they are mounted on this machine, for opening files.
+    pub path_map: crate::open::PathMap,
 }
 
 /// `$XDG_CONFIG_HOME/qbittui/config.toml`, else `%APPDATA%\qbittui\config.toml` on Windows,
@@ -110,6 +112,7 @@ mod tests {
                 mouse = false
                 ca_cert = "~/webui.pem"
                 insecure = true
+                path_map = { "/downloads" = "/mnt/nas" }
             "#,
         )
         .unwrap();
@@ -122,6 +125,7 @@ mod tests {
         assert_eq!(c.mouse, Some(false));
         assert_eq!(c.ca_cert.as_deref(), Some("~/webui.pem"));
         assert_eq!(c.insecure, Some(true));
+        assert_eq!(c.path_map["/downloads"], "/mnt/nas");
         assert!(
             load_str(&dir, "").unwrap().url.is_none(),
             "every key is optional"

@@ -1,6 +1,7 @@
 //! Background thread that owns the HTTP client so the UI never blocks on the network.
 
 use crate::api::{CategoryInfo, Client, NewTorrent, Prefs, Torrent, TorrentFile, Transfer};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
@@ -23,6 +24,8 @@ pub enum Cmd {
     Files(Option<String>),
     /// Torrent hash, file indices, and priority (0 = don't download).
     FilePrio(String, Vec<usize>, i64),
+    /// Open the first of these local paths that exists.
+    Open(Vec<PathBuf>),
 }
 
 pub enum Msg {
@@ -32,6 +35,8 @@ pub enum Msg {
     /// Torrent hash and its files.
     Files(String, Vec<TorrentFile>),
     Info(String),
+    /// A local problem opening a file; says nothing about the connection.
+    OpenFailed(String),
     Error(String),
 }
 
@@ -44,6 +49,17 @@ pub fn run(mut client: Client, interval: Duration, rx: Receiver<Cmd>, tx: Sender
             Err(RecvTimeoutError::Timeout) => None,
             Err(RecvTimeoutError::Disconnected) => return,
         };
+
+        // On its own thread: a stale network mount or the opener itself can block for long.
+        if let Some(Cmd::Open(paths)) = cmd {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = crate::open::open_first(&paths) {
+                    let _ = tx.send(Msg::OpenFailed(format!("{e:#}")));
+                }
+            });
+            continue;
+        }
 
         if !logged_in {
             match client.login() {
@@ -62,7 +78,7 @@ pub fn run(mut client: Client, interval: Duration, rx: Receiver<Cmd>, tx: Sender
 
         if let Some(cmd) = cmd {
             let result = match cmd {
-                Cmd::Refresh => Ok(None),
+                Cmd::Refresh | Cmd::Open(_) => Ok(None),
                 Cmd::Prefs => client.preferences().map(|p| {
                     let _ = tx.send(Msg::Prefs(p));
                     None

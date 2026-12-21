@@ -806,7 +806,7 @@ fn draw_files(f: &mut Frame, v: &mut FilesView) {
     f.render_widget(block, area);
     let [list, hint] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
     let hint_text =
-        "↑/↓ j/k move · g/G top/end · space download/skip · +/- priority · enter fold · ←/esc back";
+        "↑/↓ j/k move · g/G top/end · space get/skip · +/- priority · enter open/fold · ←/esc back";
     f.render_widget(Line::from(hint_text).dim().centered(), hint);
 
     let Some(files) = &v.files else {

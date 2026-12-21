@@ -26,6 +26,8 @@ pub struct Torrent {
     pub tags: String,
     pub added_on: i64,
     pub save_path: String,
+    /// Where incomplete files are kept, if that's a separate directory (qBittorrent >= 4.4).
+    pub download_path: String,
     pub tracker: String,
     pub downloaded: i64,
     pub uploaded: i64,

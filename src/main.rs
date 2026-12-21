@@ -1,6 +1,7 @@
 mod api;
 mod app;
 mod config;
+mod open;
 #[cfg(test)]
 mod testutil;
 mod tls;
@@ -99,7 +100,7 @@ fn main() -> Result<()> {
     std::thread::spawn(move || worker::run(client, interval, cmd_rx, msg_tx));
     cmd_tx.send(worker::Cmd::Refresh)?;
 
-    let mut app = app::App::new(url, torrent_dir, cmd_tx);
+    let mut app = app::App::new(url, torrent_dir, cfg.path_map, cmd_tx);
     let mut terminal = ratatui::init();
     // Optional extras: older Windows consoles reject them, which shouldn't stop the UI.
     let _ = crossterm::execute!(std::io::stdout(), EnableBracketedPaste);

@@ -33,9 +33,21 @@ torrent_dir = "~/Downloads/"                 # where the add dialog starts
 mouse = true
 ca_cert = "~/.config/qbittui/webui.pem"     # trust this certificate (see HTTPS below)
 insecure = false                             # true skips certificate checks entirely
+
+[path_map]                                   # server directory = where it is on this machine
+"/downloads" = "/mnt/nas/downloads"
 ```
 
 Unknown keys are reported as errors, so typos don't go unnoticed.
+
+## Opening files
+
+`enter` on a file in a torrent's file list opens it with the default application (`xdg-open`, `open` on macOS,
+Explorer on Windows). qBittorrent reports paths as it sees them, so if it runs in a container or on another
+machine, `[path_map]` says where its directories are mounted here. Above, a file the server has in
+`/downloads/tv` is opened from `/mnt/nas/downloads/tv`. Add a line per mount; the most specific one applies, `~`
+is expanded in the local directory, and paths that match none are used unchanged. As a TOML table, it has to
+come after all the plain keys.
 
 ## HTTPS
 
@@ -67,7 +79,7 @@ read the WebUI password, so prefer `ca_cert`.
 | `j`/`k` | next / previous category |
 | `J`/`K` | next / previous tag |
 | ↑/↓, PgUp/PgDn, Home/End | move in the torrent list |
-| `enter` | show the selected torrent's files: ↑/↓ or `j`/`k` move, `g`/`G` top/end, `space` download/skip, `+`/`-` priority, `enter` fold folder, ←/esc back |
+| `enter` | show the selected torrent's files: ↑/↓ or `j`/`k` move, `g`/`G` top/end, `space` download/skip, `+`/`-` priority, `enter` open file / fold folder, ←/esc back |
 | ←/→, `tab`, `1`-`6` | state filter: all / downloading / seeding / paused / active / errored |
 | `space` | mark torrent (actions apply to all marked) |
 | `p` | pause / resume |
