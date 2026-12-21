@@ -37,6 +37,8 @@ jobs:
       CC_aarch64_unknown_linux_musl: clang
       CC_armv7_unknown_linux_musleabihf: clang
       CC_arm_unknown_linux_musleabihf: clang
+      # Ubuntu's clang takes this target for ARMv7, which crashes on a Raspberry Pi Zero/1.
+      CFLAGS_arm_unknown_linux_musleabihf: -march=armv6
       AR_x86_64_unknown_linux_musl: llvm-ar
       AR_aarch64_unknown_linux_musl: llvm-ar
       AR_armv7_unknown_linux_musleabihf: llvm-ar
