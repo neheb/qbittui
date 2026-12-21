@@ -10,6 +10,15 @@ use rustls::{CertificateError, DigitallySignedStruct, Error, RootCertStore, Sign
 use std::path::Path;
 use std::sync::Arc;
 
+/// The crypto provider for all TLS connections: ring, because it cross-compiles everywhere.
+#[expect(
+    deprecated,
+    reason = "deprecated only for lacking post-quantum key exchange; the alternative, aws-lc-rs, is harder to cross-compile"
+)]
+pub fn crypto_provider() -> CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// Accepts the server when it presents exactly one of the given certificates. That pins
 /// self-signed certificates, which webpki otherwise rejects when they are marked as a CA
 /// (the `openssl req -x509` default). Anything else is verified normally, with the given
@@ -92,7 +101,7 @@ pub fn config_trusting(path: &Path) -> Result<rustls::ClientConfig> {
         bail!("no PEM certificates found in {}", path.display());
     }
 
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crypto_provider());
     let mut store = RootCertStore::empty();
     let (added, _) = store.add_parsable_certificates(certs.iter().cloned());
     let roots = if added > 0 {
@@ -130,13 +139,15 @@ mod tests {
 
     /// A WebUI serving `cert` (with its key) over HTTPS.
     fn https_webui(cert: &str, key: &str) -> String {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crypto_provider().install_default();
         let chain = CertificateDer::pem_file_iter(pem(cert))
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
         let key = PrivateKeyDer::from_pem_file(pem(key)).unwrap();
-        let config = rustls::ServerConfig::builder()
+        let config = rustls::ServerConfig::builder_with_provider(Arc::new(crypto_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_no_client_auth()
             .with_single_cert(chain, key)
             .unwrap();

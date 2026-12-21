@@ -338,7 +338,7 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     pub(crate) fn client(base: &str, tls: &Tls) -> Client {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::tls::crypto_provider().install_default();
         // A trailing slash on the URL must not double up in request paths.
         Client::new(&format!("{base}/"), "admin", "s3cret&x", tls).unwrap()
     }

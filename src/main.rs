@@ -56,8 +56,8 @@ struct Args {
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    // reqwest is built without a bundled crypto provider; use ring (it cross-compiles everywhere).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // reqwest is built without a bundled crypto provider, so install ours.
+    let _ = tls::crypto_provider().install_default();
     let cfg = match (&args.config, config::default_path()) {
         (Some(path), _) => config::load(path, true)?,
         (None, Some(path)) => config::load(&path, false)?,
